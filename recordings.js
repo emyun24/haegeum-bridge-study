@@ -186,6 +186,11 @@
       render();
     }
 
+    function nextEmptyTake() {
+      const following = takes.findIndex((take, index) => index > selected && !take);
+      return following >= 0 ? following : takes.indexOf(null);
+    }
+
     function elapsed(op) {
       return op ? (op.savedMs || 0) + (op.started == null ? 0 : performance.now() - op.started) : 0;
     }
@@ -279,7 +284,7 @@
         player.setAttribute('aria-label', playerTitle.textContent + ' 듣기');
         detail.textContent = take.name + ' · ' + take.duration.toFixed(1) + '초';
       }
-      const nextIndex = takes.findIndex(t => !t);
+      const nextIndex = nextEmptyTake();
       next.hidden = !enabled || !take || nextIndex < 0 || !!active;
       if (!next.hidden) next.textContent = (nextIndex + 1) + '회차로 이동 →';
       drawDisplay();
@@ -345,7 +350,8 @@
         take.url = samplesToUrl(take.samples);
         discard(op.index);
         takes[op.index] = take;
-        finish(op, (op.index + 1) + '회차 녹음을 등록했습니다.');
+        // render() updates the recorder's live status and marks the completed take.
+        finish(op);
       } catch (error) {
         finish(op, error.message || '녹음을 확인할 수 없습니다. 다른 파일을 선택해 주세요.', true);
       }
@@ -443,7 +449,7 @@
       if (file && enabled && !active) void read(begin(selected, 'decoding'), file);
     });
     next.addEventListener('click', () => {
-      const index = takes.findIndex(t => !t);
+      const index = nextEmptyTake();
       if (index >= 0) { choose(index); capture.focus(); }
     });
     cancel.addEventListener('click', cancelActive);

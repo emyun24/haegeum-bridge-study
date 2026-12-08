@@ -19,12 +19,15 @@
     if (cls) e.className = cls;
     return e;
   };
-  let config = null, baseline = null, baselineUrl = null, study = null, recorder;
+  let config = null, baseline = null, baselineUrl = null, originalUrl = null, study = null, recorder;
   let epoch = 0, job = false, captureBusy = false, count = 0, attempted = false, restored = false;
   let previousSlots = [], restoration = 0, cancelCompute = null;
   const results = new Map(), heard = new Set();
   const pitch = code => code === 'Ed' ? 'E♭' : 'A♭';
-  const taskTargets = (source) => [source === 6 ? 5 : 6, source === 9 ? 10 : 9];
+  function taskTargets(source) {
+    if (study?.targetProtocol === 'legacy-v1') return [source === 6 ? 5 : 6, source === 9 ? 10 : 9];
+    return [source === 5 ? 6 : 5, source === 10 ? 9 : 10];
+  }
   const allowed = x => Number.isFinite(x) && x >= 5 && x <= 10;
   const setStatus = (id, value, error = false) => { const e=byId(id); e.textContent=value; e.dataset.error=String(error); };
   function player(url, title) {
@@ -53,14 +56,14 @@
     byId('study-panel').dataset.active = String(!!study.participant || !!config);
     byId('step').textContent = study.phase === 'done' ? '완료' : '과업 '+ study.task +' / 2';
     byId('task-text').textContent = study.phase === 'done' ? '두 과업의 응답을 저장했습니다.' :
-      !allowed(current) ? '현재 원산 조건을 입력하고 개인 기준음을 만들어 주세요.' :
+      !allowed(current) ? '현재 원산 조건을 입력하고 현재 두께 기준음을 만들어 주세요.' :
       second ? '같은 기준음으로 '+targets[1]+' mm 예측음을 만들고 '+targets[0]+' mm와 '+targets[1]+' mm를 번갈아 들어보세요.' :
-      '개인 기준음으로 '+targets[0]+' mm 예측음을 만들어 들어보세요.';
+      '현재 두께 기준음으로 '+targets[0]+' mm 예측음을 만들어 들어보세요.';
     const first = study.responses[0];
     const compatible = !second || !first?.sourceDigest || (baseline?.digest === first.sourceDigest &&
       current === first.sourceMm && config.location === first.location && pitch(config.position) === first.position);
     const ready = !!baseline && compatible && heard.has(targets[0]) && (!second || heard.has(targets[1]));
-    const hint = ready ? '청취를 마치면 과업 완료를 눌러 주세요.' : !baseline ? '먼저 개인 기준음을 만들어 주세요.' :
+    const hint = ready ? '청취를 마치면 과업 완료를 눌러 주세요.' : !baseline ? '먼저 현재 두께 기준음을 만들어 주세요.' :
       !compatible ? '첫 과업에서 사용한 다섯 녹음과 조건으로 기준음을 다시 만들어 주세요.' :
       second ? '두 목표 두께의 예측음을 각각 재생해 주세요.' : targets[0]+' mm 예측음을 재생해 주세요.';
     StudySession.setReady(ready,hint,{...config,target:targets[second ? 1 : 0],sourceDigest:baseline?.digest,attempted});
@@ -70,11 +73,12 @@
   function clearOutputs() {
     epoch++; cancelCompute?.(); job=false;
     if (baselineUrl) URL.revokeObjectURL(baselineUrl);
+    if (originalUrl) URL.revokeObjectURL(originalUrl);
     for (const item of results.values()) {
       HaegeumCharts.render(item.graph,null); URL.revokeObjectURL(item.url);
       if (item.actualUrl) URL.revokeObjectURL(item.actualUrl);
     }
-    baseline=null; baselineUrl=null; restored=false; results.clear(); heard.clear();
+    baseline=null; baselineUrl=null; originalUrl=null; restored=false; results.clear(); heard.clear();
     byId('baseline').replaceChildren(); byId('results').replaceChildren();
     byId('target-panel').hidden=byId('listening-panel').hidden=true;
     setStatus('base-status',''); setStatus('status','');
@@ -151,15 +155,31 @@
   function installBaseline(record,fromCache=false) {
     baseline=record; restored=fromCache; byId('take-progress').textContent='5 / 5회'; baselineUrl=FieldRecordings.samplesToUrl(record.samples);
     byId('takes').hidden=byId('build').hidden=fromCache;
-    const label=make('h3','개인 기준음 · '+config.current+' mm');
-    label.tabIndex = -1;
-    const note=make('p',(fromCache?'저장된 기준음입니다. ':'')+'다섯 연주의 현별 평균 음향 특성을 '+(record.representativeIndex+1)+'번째 연주에 반영했습니다.','result-meta');
-    byId('baseline').replaceChildren(label,note,player(baselineUrl,'개인 기준음'));
-    byId('target-panel').hidden=false;
+    const takeNumber=record.representativeIndex+1;
+    const title='현재 두께 기준음 · '+config.current+' mm';
+    const note=make('p','다섯 번의 녹음에서 구한 유현·중현 각각의 평균 음향 특성을 '+takeNumber+'회차 연주에 반영한 소리입니다.','result-meta');
+    const panel=byId('baseline');
+    panel.replaceChildren(make('h3',title),note,player(baselineUrl,title));
+    const original=fromCache ? null : recorder.getTakes()[record.representativeIndex];
+    if (original) {
+      const disclosure=make('details',null,'original-take');
+      const name='대표 연주의 원녹음 듣기 · '+takeNumber+'회차';
+      disclosure.append(make('summary',name));
+      disclosure.addEventListener('toggle',()=>{
+        if (disclosure.open && !originalUrl && baseline===record) {
+          originalUrl=FieldRecordings.samplesToUrl(original);
+          disclosure.append(player(originalUrl,name));
+        }
+        if (!disclosure.open) disclosure.querySelector('audio')?.pause();
+      });
+      panel.append(disclosure);
+    }
+    byId('target-panel').hidden=byId('listening-panel').hidden=false;
+    setStatus('base-status',fromCache?'저장한 기준음을 불러왔습니다.':'현재 두께 기준음을 만들었습니다.');
     const goal=taskTargets(config.current)[study?.task===2?1:0];
     byId('target').value=goal; byId('slider').value=goal;
     updateStudy();
-    if (!fromCache) revealStage(byId('baseline'),label);
+    if (!fromCache) revealStage(byId('target-panel'),byId('target-heading'));
   }
   byId('build').addEventListener('click',async()=>{
     if(job || count!==5 || !config) return;
@@ -170,7 +190,7 @@
       record.digest=await hash(record.samples);
       record.takeDigests=await Promise.all(takes.map(hash));
       if(token!==epoch) return;
-      installBaseline(record); setStatus('base-status','');
+      installBaseline(record);
       if(study?.participant && study.phase!=='done') {
         try{await FieldCache.save(study,config,record);}catch{if(token===epoch)setStatus('base-status','이 브라우저는 기준음을 임시 저장할 수 없습니다. 실험이 끝날 때까지 이 탭을 열어 두세요.');}
       }
@@ -217,19 +237,27 @@
       }catch(e){if(turn===attempt && results.get(mm)===item)feedback.textContent=e.message;}
     });
     root.append(make('h3',title),make('p',c.current+' → '+mm+' mm · 위치 '+c.location+' · '+pitch(c.position)+' 포지션','result-meta'),audio,details);
-    byId('results').append(root); byId('listening-panel').hidden=false; return root;
+    byId('results').prepend(root);
+  }
+  function showComparison() {
+    revealStage(byId('listening-panel'),byId('listen-heading'));
   }
   byId('generate-form').addEventListener('submit',async e=>{
     e.preventDefault();if(!baseline || job)return;
     const mm=byId('target').valueAsNumber, token=epoch;
     if(!allowed(mm))return;
-    if(results.has(mm)){results.get(mm).root.scrollIntoView({block:'center'});setStatus('status',mm+' mm 예측음이 이미 청취 목록에 있습니다.');return;}
+    if(results.has(mm)){
+      const root=results.get(mm).root;
+      if (root!==byId('results').firstElementChild) byId('results').prepend(root);
+      setStatus('status',mm+' mm 예측음을 기준음 아래에 표시했습니다.');
+      showComparison();return;
+    }
     attempted=true; job=true;updateStudy();setStatus('status',mm+' mm 예측음을 만들고 있습니다…');
     try{
       const r=await compute('predict',{samples:baseline.samples,options:{...config,target:mm,instrument:'pooled'}});
       if(token!==epoch)return;
       addResult(mm,r); setStatus('status',mm+' mm 예측음을 생성했습니다.');
-      revealStage(results.get(mm).root,results.get(mm).root.querySelector('audio'));
+      showComparison();
     }catch(err){if(token===epoch)setStatus('status',err.message,true);}
     finally{if(token===epoch){job=false;updateStudy();}}
   });

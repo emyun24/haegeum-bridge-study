@@ -5,9 +5,9 @@
   const mounted = new WeakMap();
   const svgNamespace = "http://www.w3.org/2000/svg";
   const seriesStyle = {
-    baseline: { color: "#315889", marker: "circle", width: 3.2 },
-    predicted: { color: "#a34813", marker: "triangle", width: 2.4 },
-    measured: { color: "#0b7366", marker: "square", width: 1.8 },
+    baseline: { color: "#315889", marker: "circle", width: 1.5 },
+    predicted: { color: "#a34813", marker: "triangle", width: 1.5 },
+    measured: { color: "#0b7366", marker: "square", width: 1.5 },
     gain: { color: "#157164", width: 2.5 }
   };
   const number = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 2 });
@@ -51,10 +51,10 @@
   }
 
   function makeMarker(style, x, y) {
-    const attrs = { class: "hc-marker", fill: "#fff", stroke: style.color, "stroke-width": 1.9 };
-    if (style.marker === "circle") return svgElement("circle", { ...attrs, cx: x, cy: y, r: 3.2 });
-    if (style.marker === "square") return svgElement("rect", { ...attrs, x: x - 3, y: y - 3, width: 6, height: 6 });
-    return svgElement("polygon", { ...attrs, points: `${x},${y-4} ${x-3.8},${y+3} ${x+3.8},${y+3}` });
+    const attrs = { class: "hc-marker", fill: "#fff", stroke: style.color, "stroke-width": 1.25 };
+    if (style.marker === "circle") return svgElement("circle", { ...attrs, cx: x, cy: y, r: 2.5 });
+    if (style.marker === "square") return svgElement("rect", { ...attrs, x: x - 2.4, y: y - 2.4, width: 4.8, height: 4.8 });
+    return svgElement("polygon", { ...attrs, points: `${x},${y-3.1} ${x-3},${y+2.3} ${x+3},${y+2.3}` });
   }
 
   function makeFigure(title, yLabel, values, caption) {
@@ -181,27 +181,27 @@
       const i = state.index;
       const note = report.notes[i];
       controls.forEach((button, index) => button.setAttribute("aria-pressed", String(index === i)));
-      const baseline = { kind: "baseline", label: "개인 기준음 · " + number.format(report.source_mm) + " mm", data: note.input_db };
+      const baseline = { kind: "baseline", label: "현재 두께 기준음 · " + number.format(report.source_mm) + " mm", data: note.input_db };
       const prediction = { kind: "predicted", label: "예측음 · " + number.format(report.target_mm) + " mm", data: note.output_db };
       const series = [baseline, prediction];
       if (actual) series.push({ kind: "measured", label: "목표 두께 실측음 · " + number.format(report.target_mm) + " mm",
         data: actual.notes[i].envelope_db });
       const context = note.string + " " + note.label + " 음에서 ";
       const envelope = makeFigure("주파수별 소리 분포", "상대 세기 (dB)", series,
-        context + "각 소리의 가장 강한 대역을 0 dB로 맞췄습니다. 선이 높을수록 그 소리에서 해당 대역이 상대적으로 강합니다. 개인 기준음은 같은 두께로 연주한 다섯 녹음의 평균 음색을 반영합니다.");
+        context + "각 소리의 가장 강한 대역을 0 dB로 맞췄습니다. 선이 높을수록 그 소리에서 해당 대역이 상대적으로 강합니다. 현재 두께 기준음은 같은 두께로 연주한 다섯 녹음의 평균 음색을 반영합니다.");
       const metrics = element("dl", "hc-stats");
       if (actual) {
-        metrics.append(bandDifference("개인 기준음과 목표 두께 실측음의 평균 차이", meanAbsDifference(note.input_db, actual.notes[i].envelope_db)),
+        metrics.append(bandDifference("현재 두께 기준음과 목표 두께 실측음의 평균 차이", meanAbsDifference(note.input_db, actual.notes[i].envelope_db)),
           bandDifference("예측음과 목표 두께 실측음의 평균 차이", meanAbsDifference(note.output_db, actual.notes[i].envelope_db)));
       } else {
-        metrics.append(bandDifference("개인 기준음과 예측음의 평균 차이", meanAbsDifference(note.input_db, note.output_db)));
+        metrics.append(bandDifference("현재 두께 기준음과 예측음의 평균 차이", meanAbsDifference(note.input_db, note.output_db)));
       }
       const distanceText = actual
-        ? count + "개 대역에서 상대 세기 차이의 절댓값을 평균했습니다. 예측음의 값이 개인 기준음의 값보다 작으면, 이 현에서는 예측음의 주파수 분포가 목표 두께 실측음에 더 가깝습니다."
-        : count + "개 대역에서 개인 기준음과 예측음의 상대 세기 차이를 절댓값으로 평균했습니다. 목표 두께로 연주한 실측 녹음을 추가하면 두 소리 각각이 실측음에 얼마나 가까운지 비교할 수 있습니다.";
+        ? count + "개 대역에서 상대 세기 차이의 절댓값을 평균했습니다. 예측음의 값이 현재 두께 기준음의 값보다 작으면, 이 현에서는 예측음의 주파수 분포가 목표 두께 실측음에 더 가깝습니다."
+        : count + "개 대역에서 현재 두께 기준음과 예측음의 상대 세기 차이를 절댓값으로 평균했습니다. 목표 두께로 연주한 실측 녹음을 추가하면 두 소리 각각이 실측음에 얼마나 가까운지 비교할 수 있습니다.";
       const gainSeries = [{ kind: "gain", label: note.string + " 보정량", data: note.gain_db }];
       const adjustment = makeFigure("예측에 적용한 보정량", "보정량 (dB)", gainSeries,
-        number.format(report.source_mm) + " mm 개인 기준음으로 " + number.format(report.target_mm) +
+        "현재 두께 기준음(" + number.format(report.source_mm) + " mm)으로 " + number.format(report.target_mm) +
         " mm 예측음을 만들 때 적용한 값입니다. 양수는 키운 대역, 음수는 줄인 대역이고 0 dB는 그대로 둔 대역입니다. 전체 음량을 맞추기 전의 보정량을 표시합니다.");
       body.replaceChildren(envelope.figure, metrics, element("p", "hc-distance-note", distanceText), adjustment.figure);
       if (comparison && !actual) body.append(element("p", "hc-caption", "실측 녹음과 주파수 또는 음 조건이 달라 실측 비교를 표시할 수 없습니다."));

@@ -40,7 +40,7 @@
 
   function fresh(participant = null) {
     return {
-      version: 1, participant,
+      version: 1, participant, targetProtocol: 'endpoints-v2',
       sessionId: participant ? (globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2)) : null,
       startedAt: participant ? new Date().toISOString() : null,
       rev: 0, task: 1, phase: 'task', responses: [], pending: null,
@@ -76,6 +76,8 @@
         record.responses.length !== (record.phase === 'done' ? 2 : record.task - 1)) {
       throw new Error('참여 기록을 읽을 수 없습니다. 연구자에게 알려 주세요.');
     }
+    // Untagged sessions began before the task targets changed.
+    record.targetProtocol ??= 'legacy-v1';
     delete record.run;
     return record;
   }
@@ -428,6 +430,10 @@
     if (!record || record.phase !== 'done' || record.responses.length !== 2) return false;
     const header = ['참여자 번호', '과업', '과업 완료 여부', 'SEQ 점수(1=매우 어려웠다, 7=매우 쉬웠다)', '참여 시작 시각(KST)', '과업 종료 시각(KST)', '설문 제출 시각(KST)', '녹음 원산 두께(mm)', '목표 원산 두께(mm)', '배치 위치', '운지 포지션'];
     const rows = record.responses.map(r => [record.participant, 'T' + r.task, r.outcome === 'incomplete' ? '미완료' : '완료', r.score, koreanTime(record.startedAt), koreanTime(r.completedAt), koreanTime(r.answeredAt), r.sourceMm, r.targetMm, r.location, r.position]);
+    if (record.targetProtocol === 'endpoints-v2') {
+      header.push('과업 두께 배정 방식');
+      rows.forEach(row => row.push(record.targetProtocol));
+    }
     const csv = '\uFEFF' + [header, ...rows].map(row =>
       row.map(value => '"' + String(value ?? '').replace(/"/g, '""') + '"').join(',')
     ).join('\r\n') + '\r\n';

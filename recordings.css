@@ -88,7 +88,12 @@
 .fr-player-title { font-size: .9rem; }
 .fr-detail { overflow-wrap: anywhere; }
 .fr-playback audio { min-width: 0; display: block; width: 100%; max-width: none; height: 40px; margin: 0; }
-.fr-playback button { justify-self: start; }
+.fr-playback [data-action="next"] {
+  justify-self: start; color: white; background: var(--rec-accent);
+  border-color: var(--rec-accent); padding-inline: .95rem;
+}
+.fr-playback [data-action="next"]:hover { background: #283e65; border-color: #283e65; }
+.fr-playback [data-action="next"]:focus-visible { outline: 3px solid var(--rec-accent); outline-offset: 2px; }
 .fr-console button:focus-visible { outline: 3px solid #265d94; outline-offset: 2px; }
 
 @media (min-width: 761px) {

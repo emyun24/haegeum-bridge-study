@@ -273,7 +273,7 @@
   function buildBaseline(takes, position) {
     if (!Object.hasOwn(NAMES, position)) throw new Error('운지 포지션을 선택해 주세요.');
     if (!Array.isArray(takes) || takes.length !== BASELINE_TAKES) {
-      throw new Error('개인 기준음을 만들려면 같은 조건에서 연주한 녹음 5개가 필요합니다.');
+      throw new Error('현재 두께 기준음을 만들려면 같은 조건에서 연주한 녹음 5개가 필요합니다.');
     }
     const analyses = Array.from(takes, (samples, index) => {
       try {
