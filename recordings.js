@@ -197,7 +197,7 @@
       brush.lineWidth = 1.5;
       if (active?.phase === 'recording' && active.analyser && active.audioContext.state === 'running') {
         active.analyser.getByteTimeDomainData(active.levels);
-        brush.strokeStyle = '#b7e7ba';
+        brush.strokeStyle = '#a5353c';
         brush.beginPath();
         for (let i = 0; i < active.levels.length; i++) {
           const x = i * (width - 1) / (active.levels.length - 1);
@@ -209,7 +209,7 @@
       }
       const peaks = !active && takes[selected]?.peaks;
       if (peaks) {
-        brush.strokeStyle = '#9cd8ae';
+        brush.strokeStyle = '#4a5f81';
         brush.lineWidth = 3;
         brush.beginPath();
         peaks.forEach((peak, i) => {
@@ -219,7 +219,7 @@
         });
         brush.stroke();
       } else {
-        brush.strokeStyle = '#759689';
+        brush.strokeStyle = '#798494';
         brush.beginPath(); brush.moveTo(0, mid); brush.lineTo(width, mid); brush.stroke();
       }
     }
