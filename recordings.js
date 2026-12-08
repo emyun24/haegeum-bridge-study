@@ -115,87 +115,174 @@
 
   function init(container, {onChange = () => {}} = {}) {
     const takes = Array(takeCount).fill(null);
-    let enabled = true;
+    let selected = 0;
     let active = null;
+    let enabled = true;
+    let playerUrl = null;
     container.classList.add('field-recordings');
-    container.replaceChildren();
-    const guidance = document.createElement('p');
-    guidance.className = 'fr-guide';
-    guidance.textContent = '같은 조건에서 유현과 중현을 차례로 연주하고, 이 연주를 다섯 번 반복해 주세요. 각 회차는 현장에서 녹음하거나 별도 파일을 선택할 수 있습니다.';
-    container.append(guidance);
-
-    function button(label, action) {
-      const element = document.createElement('button');
-      element.type = 'button';
-      element.dataset.action = action;
-      element.textContent = label;
-      return element;
-    }
-
-    const rows = takes.map((_, index) => {
-      const row = document.createElement('div');
-      row.className = 'fr-row';
-      row.dataset.take = String(index + 1);
-      row.setAttribute('role', 'group');
-      row.setAttribute('aria-label', (index + 1) + '회차 녹음');
-      const heading = document.createElement('div');
-      heading.className = 'fr-heading';
-      const title = document.createElement('strong');
-      title.textContent = (index + 1) + '회차';
-      const detail = document.createElement('span');
-      detail.className = 'fr-detail';
-      heading.append(title, detail);
-      const actions = document.createElement('div');
-      actions.className = 'fr-actions';
-      const mic = button('녹음 시작', 'record');
-      const upload = button('파일 선택', 'upload');
-      const cancel = button('취소', 'cancel');
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = fileTypes;
-      input.hidden = true;
-      input.setAttribute('aria-label', (index + 1) + '회차 연주 파일');
-      const message = document.createElement('span');
-      message.className = 'fr-message';
-      message.setAttribute('role', 'status');
-      const player = document.createElement('audio');
-      player.controls = true;
-      player.preload = 'metadata';
-      player.hidden = true;
-      player.setAttribute('aria-label', (index + 1) + '회차 원음 듣기');
-      actions.append(mic, upload, cancel, input);
-      row.append(heading, actions, player, message);
-      container.append(row);
-      upload.onclick = () => input.click();
-      input.onchange = () => {
-        const file = input.files[0];
-        input.value = '';
-        if (file && enabled && !active) void read(begin(index, 'decoding'), file);
-      };
-      mic.onclick = () => {
-        if (active?.index === index && active.phase === 'recording') stopRecording(active);
-        else if (enabled && !active) void startMic(index);
-      };
-      cancel.onclick = () => cancelActive();
-      return {row, detail, mic, upload, cancel, message, player, input};
+    container.innerHTML = `
+      <div class="fr-takes" role="group" aria-label="녹음 회차 선택"></div>
+      <div class="fr-console" data-phase="idle">
+        <div class="fr-display">
+          <div class="fr-title"><strong class="fr-heading"></strong><span class="fr-state" role="status"></span></div>
+          <div class="fr-readout"><span class="fr-time" aria-label="녹음 경과 시간">00:00</span>
+            <canvas class="fr-wave" width="480" height="56" aria-hidden="true"></canvas></div>
+        </div>
+        <div class="fr-transport" role="group" aria-label="녹음 조작">
+          <button type="button" data-action="record"><span class="fr-icon fr-disc" aria-hidden="true"></span><span>녹음 시작</span></button>
+          <button type="button" data-action="pause"><span class="fr-icon fr-pause" aria-hidden="true"></span><span>일시정지</span></button>
+          <button type="button" data-action="stop"><span class="fr-icon fr-square" aria-hidden="true"></span><span>녹음 종료</span></button>
+        </div>
+      </div>
+      <div class="fr-access">
+        <button type="button" data-action="upload">
+          <svg aria-hidden="true" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M10 12V3m-3.5 3.5L10 3l3.5 3.5M3 12v4.5h14V12"/></svg><span>파일 업로드</span>
+        </button>
+        <small class="fr-formats">M4A, WAV, MP3 등</small>
+        <input type="file" hidden>
+        <button type="button" class="fr-cancel" data-action="cancel" hidden>취소</button>
+      </div>
+      <div class="fr-message" role="status"></div>
+      <div class="fr-playback" hidden>
+        <div><strong class="fr-player-title"></strong><span class="fr-detail"></span></div>
+        <audio controls preload="metadata"></audio>
+        <button type="button" data-action="next" hidden></button>
+      </div>`;
+    const find = selector => container.querySelector(selector);
+    const control = action => find('[data-action="' + action + '"]');
+    const trackButtons = find('.fr-takes');
+    const consolePanel = find('.fr-console');
+    const heading = find('.fr-heading');
+    const state = find('.fr-state');
+    const time = find('.fr-time');
+    const waveform = find('.fr-wave');
+    const brush = waveform.getContext('2d');
+    const capture = control('record'), pause = control('pause'), stop = control('stop');
+    const upload = control('upload'), cancel = control('cancel'), next = control('next');
+    const fileInput = find('input[type=file]');
+    fileInput.accept = fileTypes;
+    const message = find('.fr-message');
+    const playback = find('.fr-playback'), player = playback.querySelector('audio');
+    const playerTitle = find('.fr-player-title'), detail = find('.fr-detail');
+    const slots = takes.map((_, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.take = String(index + 1);
+      button.innerHTML = '<span>' + (index + 1) + '회</span><i aria-hidden="true"></i>';
+      button.addEventListener('click', () => choose(index));
+      trackButtons.append(button);
+      return button;
     });
 
+    function announce(text, error = false) {
+      message.textContent = text;
+      message.dataset.error = String(error);
+    }
+
+    function choose(index) {
+      if (active || index === selected) return;
+      selected = index;
+      announce('');
+      render();
+    }
+
+    function elapsed(op) {
+      return op ? (op.savedMs || 0) + (op.started == null ? 0 : performance.now() - op.started) : 0;
+    }
+
+    function drawWave() {
+      if (!brush) return;
+      const width = waveform.width, mid = waveform.height / 2;
+      brush.clearRect(0, 0, width, mid * 2);
+      brush.lineWidth = 1.5;
+      if (active?.phase === 'recording' && active.analyser && active.audioContext.state === 'running') {
+        active.analyser.getByteTimeDomainData(active.levels);
+        brush.strokeStyle = '#b7e7ba';
+        brush.beginPath();
+        for (let i = 0; i < active.levels.length; i++) {
+          const x = i * (width - 1) / (active.levels.length - 1);
+          const y = mid - (active.levels[i] - 128) * mid / 128;
+          if (i === 0) brush.moveTo(x, y); else brush.lineTo(x, y);
+        }
+        brush.stroke();
+        return;
+      }
+      const peaks = !active && takes[selected]?.peaks;
+      if (peaks) {
+        brush.strokeStyle = '#9cd8ae';
+        brush.lineWidth = 3;
+        brush.beginPath();
+        peaks.forEach((peak, i) => {
+          const x = (i + 0.5) * width / peaks.length;
+          const height = Math.max(0.65, peak * (mid - 1));
+          brush.moveTo(x, mid - height); brush.lineTo(x, mid + height);
+        });
+        brush.stroke();
+      } else {
+        brush.strokeStyle = '#759689';
+        brush.beginPath(); brush.moveTo(0, mid); brush.lineTo(width, mid); brush.stroke();
+      }
+    }
+
+    function drawDisplay() {
+      const seconds = Math.floor(active ? elapsed(active) / 1000 : (takes[selected]?.duration || 0));
+      const pad = n => String(n).padStart(2, '0');
+      const value = pad(Math.floor(seconds / 60)) + ':' + pad(seconds % 60);
+      if (time.textContent !== value) time.textContent = value;
+      drawWave();
+    }
+
+    function summarize(samples) {
+      const peaks = Array(80).fill(0);
+      for (let i = 0; i < samples.length; i++) {
+        const b = Math.floor(i * peaks.length / samples.length);
+        peaks[b] = Math.max(peaks[b], Math.abs(samples[i]));
+      }
+      const max = Math.max(...peaks, 1e-6);
+      return peaks.map(value => value / max);
+    }
+
     function render() {
-      rows.forEach((r, index) => {
-        const take = takes[index];
-        const phase = active?.index === index ? active.phase : '';
-        r.row.dataset.phase = phase;
-        r.detail.textContent = take ? take.name + ' · ' + take.duration.toFixed(1) + '초' : '';
-        r.mic.textContent = phase === 'recording' ? '녹음 종료' : take ? '다시 녹음' : '녹음 시작';
-        r.mic.disabled = !enabled || (!!active && phase !== 'recording');
-        r.upload.textContent = take ? '파일 교체' : '파일 선택';
-        r.upload.hidden = !!phase;
-        r.upload.disabled = r.input.disabled = !enabled || !!active;
-        r.cancel.hidden = !phase;
-        r.player.hidden = !take;
-        if (phase === 'permission') r.message.textContent = '마이크 접근을 허용해 주세요.';
-        if (phase === 'decoding') r.message.textContent = '녹음을 확인하고 있습니다.';
+      const take = takes[selected], phase = active?.phase || 'idle';
+      const paused = phase === 'paused', recording = phase === 'recording';
+      consolePanel.dataset.phase = phase;
+      heading.textContent = (selected + 1) + '회차 녹음';
+      const label = {permission:'마이크 권한 확인', recording:'녹음 중', paused:'일시정지', decoding:'녹음 확인 중', restoring:'불러오는 중'};
+      const stateText = label[phase] || (take ? '녹음 등록됨' : '녹음 대기');
+      if (state.textContent !== stateText) state.textContent = stateText;
+      slots.forEach((button, i) => {
+        button.setAttribute('aria-pressed', String(i === selected));
+        button.setAttribute('aria-label', (i + 1) + '회차 · ' + (takes[i] ? '등록됨' : '비어 있음'));
+        button.dataset.filled = String(!!takes[i]);
+        button.disabled = !!active;
       });
+      capture.lastElementChild.textContent = take ? '다시 녹음' : '녹음 시작';
+      capture.disabled = !enabled || !!active;
+      pause.disabled = !enabled || !(recording || paused) || !!active?.switching || !active?.recorder?.pause || !active.recorder.resume;
+      pause.firstElementChild.classList.toggle('fr-resume', paused);
+      pause.lastElementChild.textContent = paused ? '녹음 재개' : '일시정지';
+      stop.disabled = !enabled || !(recording || paused);
+      upload.disabled = fileInput.disabled = !enabled || !!active;
+      upload.lastElementChild.textContent = take ? '파일 교체' : '파일 업로드';
+      fileInput.setAttribute('aria-label', (selected + 1) + '회차 연주 파일');
+      cancel.hidden = !active || phase === 'restoring';
+      playback.hidden = !take || !!active;
+      const source = take?.url || null;
+      if (playerUrl !== source) {
+        player.pause();
+        if (source) player.src = source;
+        else { player.removeAttribute('src'); player.load(); }
+        playerUrl = source;
+      }
+      if (take) {
+        playerTitle.textContent = (selected + 1) + '회차 원음';
+        player.setAttribute('aria-label', playerTitle.textContent + ' 듣기');
+        detail.textContent = take.name + ' · ' + take.duration.toFixed(1) + '초';
+      }
+      const nextIndex = takes.findIndex(t => !t);
+      next.hidden = !enabled || !take || nextIndex < 0 || !!active;
+      if (!next.hidden) next.textContent = (nextIndex + 1) + '회차로 이동 →';
+      drawDisplay();
     }
 
     function notify() {
@@ -204,9 +291,10 @@
     }
 
     function begin(index, phase) {
-      const op = {index, phase};
+      const op = {index, phase, savedMs: 0, started: null};
       active = op;
-      if (index >= 0) rows[index].message.dataset.error = 'false';
+      player.pause();
+      announce('');
       notify();
       return op;
     }
@@ -214,23 +302,22 @@
     function release(op) {
       clearTimeout(op.limit);
       clearInterval(op.ticker);
-      const recorder = op.recorder;
-      if (recorder && recorder.state !== 'inactive') {
-        try { recorder.stop(); } catch { /* The input device may already have stopped. */ }
+      if (op.audioContext && op.audioContext.state !== 'closed') {
+        op.audioContext.close().catch(() => {});
+        op.audioContext = null; op.analyser = null;
+      }
+      if (op.recorder && op.recorder.state !== 'inactive') {
+        try { op.recorder.stop(); } catch { /* The microphone may already have stopped. */ }
       }
       stopTracks(op.stream);
     }
 
-    function finish(op, text = '', error = false, announce = true) {
+    function finish(op, text = '', error = false, update = true) {
       if (op !== active) return;
       active = null;
       release(op);
-      const message = rows[op.index]?.message;
-      if (message) {
-        message.textContent = text;
-        message.dataset.error = String(error);
-      }
-      if (announce) notify();
+      announce(text, error);
+      if (update) notify();
     }
 
     function cancelActive() {
@@ -238,12 +325,12 @@
     }
 
     function discard(index) {
-      if (!takes[index]) return;
-      const player = rows[index].player;
-      player.pause();
-      player.removeAttribute('src');
-      player.load();
-      URL.revokeObjectURL(takes[index].url);
+      const take = takes[index];
+      if (!take) return;
+      if (playerUrl === take.url) {
+        player.pause(); player.removeAttribute('src'); player.load(); playerUrl = null;
+      }
+      URL.revokeObjectURL(take.url);
       takes[index] = null;
     }
 
@@ -251,69 +338,118 @@
       try {
         const take = await decodeFile(file);
         if (active !== op) return;
-        const duplicate = takes.findIndex((item, i) => i !== op.index && item &&
-          (item.digest === take.digest || item.pcmDigest === take.pcmDigest));
+        const duplicate = takes.findIndex((other, i) => i !== op.index && other &&
+          (other.digest === take.digest || other.pcmDigest === take.pcmDigest));
         if (duplicate !== -1) throw new Error((duplicate + 1) + '회차와 같은 녹음입니다. 따로 연주한 녹음을 선택해 주세요.');
+        take.peaks = summarize(take.samples);
         take.url = samplesToUrl(take.samples);
         discard(op.index);
         takes[op.index] = take;
-        rows[op.index].player.src = take.url;
-        finish(op, '등록했습니다.');
+        finish(op, (op.index + 1) + '회차 녹음을 등록했습니다.');
       } catch (error) {
         finish(op, error.message || '녹음을 확인할 수 없습니다. 다른 파일을 선택해 주세요.', true);
       }
     }
 
+    function freezeClock(op) {
+      op.savedMs = elapsed(op);
+      op.started = null;
+      clearTimeout(op.limit);
+    }
+
+    function runClock(op) {
+      op.started = performance.now();
+      clearTimeout(op.limit);
+      // Allow the encoder a short tail before the decoder's 60-second limit.
+      const remaining = (maxSeconds - 0.4) * 1000 - op.savedMs;
+      op.limit = setTimeout(() => stopRecording(op), Math.max(0, remaining));
+    }
+
     function stopRecording(op) {
-      if (active !== op || op.phase !== 'recording') return;
+      if (!op || active !== op || !['recording','paused'].includes(op.phase)) return;
+      freezeClock(op);
       op.phase = 'decoding';
       release(op);
       render();
     }
 
-    async function startMic(index) {
-      const op = begin(index, 'permission');
+    function addWaveform(op) {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      try {
+        op.audioContext = new Context();
+        const source = op.audioContext.createMediaStreamSource(op.stream);
+        op.analyser = op.audioContext.createAnalyser();
+        op.analyser.fftSize = 1024;
+        op.levels = new Uint8Array(op.analyser.fftSize);
+        source.connect(op.analyser);
+        if (op.audioContext.state === 'suspended') op.audioContext.resume().catch(() => {});
+      } catch { op.analyser = null; }
+    }
+
+    async function startMic() {
+      if (!enabled || active) return;
+      const op = begin(selected, 'permission');
       if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-        finish(op, '이 화면에서 마이크를 사용할 수 없습니다. 브라우저에서 HTTPS 주소를 직접 열거나 파일을 선택해 주세요.', true);
+        finish(op, '마이크를 사용할 수 없습니다. HTTPS 주소에서 마이크 권한을 허용하거나 파일을 업로드해 주세요.', true);
         return;
       }
       try {
-        document.querySelectorAll('audio').forEach(player => player.pause());
+        document.querySelectorAll('audio').forEach(audio => audio.pause());
         const stream = await navigator.mediaDevices.getUserMedia({audio: {
-          channelCount: {ideal: 1}, autoGainControl: false, echoCancellation: false, noiseSuppression: false
+          channelCount:{ideal:1}, autoGainControl:false, echoCancellation:false, noiseSuppression:false
         }});
         if (active !== op) { stopTracks(stream); return; }
         op.stream = stream;
-        const recorder = compatibleRecorder(stream);
+        const recorder = compatibleRecorder(stream), chunks = [];
         op.recorder = recorder;
-        const chunks = [];
         recorder.ondataavailable = event => { if (event.data.size && active === op) chunks.push(event.data); };
         recorder.onerror = event => finish(op, microphoneError(event.error || {}), true);
+        recorder.onpause = () => {
+          if (active !== op || op.phase !== 'recording') return;
+          freezeClock(op); op.phase = 'paused'; op.switching = false; render();
+        };
+        recorder.onresume = () => {
+          if (active !== op || op.phase !== 'paused') return;
+          runClock(op); op.phase = 'recording'; op.switching = false; render();
+        };
         recorder.onstop = () => {
           stopTracks(stream);
           if (active !== op) return;
-          op.phase = 'decoding';
-          clearInterval(op.ticker);
-          clearTimeout(op.limit);
-          render();
-          void read(op, new Blob(chunks, {type: recorder.mimeType || chunks[0]?.type || ''}));
+          freezeClock(op); op.phase = 'decoding'; clearInterval(op.ticker); render();
+          void read(op, new Blob(chunks, {type:recorder.mimeType || chunks[0]?.type || ''}));
         };
         recorder.start();
-        op.phase = 'recording';
-        const start = performance.now();
-        const tick = () => {
-          rows[index].message.textContent = '녹음 중 · ' + Math.floor((performance.now() - start) / 1000) + '초';
-        };
-        tick();
-        op.ticker = setInterval(tick, 1000);
-        // Leave room for codec padding at the 60-second analysis limit.
-        op.limit = setTimeout(() => stopRecording(op), (maxSeconds - 0.4) * 1000);
+        op.phase = 'recording'; runClock(op); addWaveform(op);
+        op.ticker = setInterval(drawDisplay, 100);
         render();
-      } catch (error) {
-        finish(op, microphoneError(error), true);
-      }
+      } catch (error) { finish(op, microphoneError(error), true); }
     }
 
+    capture.addEventListener('click', startMic);
+    pause.addEventListener('click', () => {
+      const op = active;
+      if (!op || op.switching) return;
+      try {
+        op.switching = true;
+        if (op.phase === 'paused') op.recorder.resume(); else op.recorder.pause();
+        render();
+      } catch { op.switching = false; announce('일시정지 상태를 바꾸지 못했습니다. 녹음을 종료한 뒤 다시 시도해 주세요.', true); render(); }
+    });
+    stop.addEventListener('click', () => stopRecording(active));
+    upload.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files[0]; fileInput.value = '';
+      if (file && enabled && !active) void read(begin(selected, 'decoding'), file);
+    });
+    next.addEventListener('click', () => {
+      const index = takes.findIndex(t => !t);
+      if (index >= 0) { choose(index); capture.focus(); }
+    });
+    cancel.addEventListener('click', cancelActive);
+    document.addEventListener('play', event => {
+      if (active?.stream && event.target.tagName === 'AUDIO') event.target.pause();
+    }, true);
     window.addEventListener('pagehide', cancelActive);
     notify();
     return {
@@ -333,35 +469,23 @@
             const hash = await pcmDigest(samples);
             if (seen.has(hash)) throw new Error('저장된 회차에 같은 녹음이 두 번 들어 있습니다.');
             seen.add(hash);
-            replacements.push({samples, name: '저장된 녹음', digest: null, pcmDigest: hash,
-              duration: samples.length / sampleRate});
+            replacements.push({samples, name:'저장된 녹음', digest:null, pcmDigest:hash,
+              duration:samples.length / sampleRate, peaks:summarize(samples)});
           }
           if (active !== op) return false;
           for (const take of replacements) if (take) take.url = samplesToUrl(take.samples);
-          replacements.forEach((take, index) => {
-            discard(index);
-            takes[index] = take;
-            if (take) rows[index].player.src = take.url;
-            rows[index].message.textContent = '';
-            rows[index].message.dataset.error = 'false';
-          });
-          finish(op);
-          return true;
+          replacements.forEach((take, index) => { discard(index); takes[index] = take; });
+          selected = 0; finish(op); return true;
         } catch (error) {
           for (const take of replacements) if (take?.url) URL.revokeObjectURL(take.url);
           if (active !== op) return false;
-          finish(op);
-          throw error;
+          finish(op); throw error;
         }
       },
       reset() {
         if (active) finish(active, '', false, false);
-        rows.forEach((r, index) => {
-          discard(index);
-          r.message.textContent = '';
-          r.message.dataset.error = 'false';
-        });
-        notify();
+        takes.forEach((_, i) => discard(i));
+        selected = 0; announce(''); notify();
       },
       setEnabled(value) {
         enabled = Boolean(value);
