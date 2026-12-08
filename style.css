@@ -30,15 +30,16 @@ button:focus-visible, summary:focus-visible, input:focus-visible, audio:focus-vi
   position: absolute; width: 1px; height: 1px; overflow: hidden; padding: 0;
   clip-path: inset(50%); white-space: nowrap;
 }
-.sitehead { background: white; color: var(--ink); border-bottom: 1px solid var(--rule); }
+.sitehead { background: var(--accent); color: #fff; }
 .mast, main { width: min(1096px, calc(100% - 64px)); margin-inline: auto; }
-.mast { min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.mast { min-height: 54px; padding-block: 5px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .brand { min-width: 0; display: flex; align-items: center; gap: 13px; font-size: .96rem; font-weight: 650; letter-spacing: -.025em; }
 .mark { width: 34px; height: 34px; flex: none; display: flex; align-items: center; justify-content: center; gap: 3px; }
-.mark i { width: 3px; height: 10px; background: var(--accent); border-radius: 5px; }
+.mark i { width: 3px; height: 10px; background: currentColor; border-radius: 5px; }
 .mark i:nth-child(2) { height: 19px; } .mark i:nth-child(3) { height: 29px; } .mark i:nth-child(4) { height: 16px; }
-#participant { flex: none; font-size: .86rem; }
+#participant { flex: none; font-size: .86rem; background: #fff; color: var(--accent-hover); border-color: #fff; }
 #participant:hover { background: var(--accent-soft); }
+#participant:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 main { margin-block: clamp(14px, 2vw, 24px) 28px; }
 .intro { margin-bottom: 12px; }
 h1, h2, h3, p, figure { margin: 0; }
@@ -162,6 +163,8 @@ audio { display: block; width: 100%; max-width: 720px; margin: .3rem 0; }
   .stage { padding-inline: 10px; }
 }
 @media (forced-colors: active) {
+  #participant { border-color: ButtonText; }
+  #participant:focus-visible { outline-color: Highlight; }
   .choice input:checked + span { outline: 2px solid Highlight; }
 }
 @media (prefers-reduced-motion: reduce) {
