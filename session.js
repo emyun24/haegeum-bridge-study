@@ -9,6 +9,7 @@
   let state;
   let host;
   let changed;
+  let preparedPredictions;
   let ready = false;
   let reason = '';
   let conditions = {};
@@ -43,7 +44,7 @@
       version: 1, participant, targetProtocol: 'endpoints-v2',
       sessionId: participant ? (globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2)) : null,
       startedAt: participant ? new Date().toISOString() : null,
-      rev: 0, task: 1, phase: 'task', responses: [], pending: null,
+      rev: 0, task: 1, phase: 'task', responses: [], pending: null, predictions: [],
     };
   }
 
@@ -78,6 +79,7 @@
     }
     // Untagged sessions began before the task targets changed.
     record.targetProtocol ??= 'legacy-v1';
+    record.predictions ??= [];
     delete record.run;
     return record;
   }
@@ -146,6 +148,19 @@
       location: loc ? Number(loc[1]) : null,
       position: Object.hasOwn(pitch, metadata.position) ? pitch[metadata.position] : null,
     };
+  }
+
+  // A result revisited in another task or rebuilt after a reload is the same
+  // chart when both its baseline and requested thickness are unchanged.
+  async function savePrediction(sessionId, prediction) {
+    if (!state.participant || state.sessionId !== sessionId || state.phase !== 'task' ||
+        state.task !== prediction.task) return false;
+    if (state.predictions.some(p => p.baselineId === prediction.baselineId &&
+        p.targetMm === prediction.targetMm)) return true;
+    return update(saved => {
+      saved.predictions.push(prediction);
+      return saved;
+    });
   }
 
   const style = `
@@ -270,9 +285,9 @@
     return JSON.parse(JSON.stringify(state));
   }
 
-  function refresh(restoreSurvey = false, resetAudio = false) {
+  function refresh(restoreSurvey = false, resetAudio = false, adoptPrepared = false) {
     render();
-    changed(snapshot(), resetAudio);
+    changed(snapshot(), resetAudio, adoptPrepared);
     if (ui.survey.open && state.phase !== 'survey') ui.survey.close();
     if (ui.stopDialog.open && ui.stop.hidden) ui.stopDialog.close();
     if (restoreSurvey && state.phase === 'survey') openSurvey();
@@ -316,7 +331,7 @@
     if (ui.apply.disabled || (reset && ui.reset.disabled)) return;
     try {
       const expected = storage.getItem(prefix + id);
-      if (reset && !window.confirm(id + '의 저장된 과업 진행 기록과 SEQ 응답을 모두 지우고 T1부터 시작할까요?')) return;
+      if (reset && !window.confirm(id + '의 과업 기록, SEQ 응답과 예측음 그래프 수치를 모두 지우고 T1부터 시작할까요?')) return;
       ui.apply.disabled = true;
       ui.reset.disabled = true;
       await withParticipantLock(id, () => {
@@ -332,7 +347,13 @@
           if (expected) window.FieldCache.remove(id, JSON.parse(expected).sessionId).catch(() => {});
           for (const key of legacyKeys(id)) storage.removeItem(key);
         }
-        if (!saved) storage.setItem(prefix + id, JSON.stringify(next));
+        const adopt = !reset && !state.participant && next.task === 1 && next.rev === 0;
+        const prepared = adopt ? preparedPredictions() : [];
+        if (prepared.length) {
+          next.predictions = prepared;
+          next.rev++;
+        }
+        if (!saved || prepared.length) storage.setItem(prefix + id, JSON.stringify(next));
         selectId(id);
         if (state.sessionId !== next.sessionId) {
           ready = false;
@@ -342,7 +363,7 @@
         state = next;
         ui.identity.close();
         ui.issue.textContent = '';
-        refresh(true, reset);
+        refresh(true, reset, adopt);
       });
     } catch {
       ui.idError.textContent = '참여 기록을 변경할 수 없습니다. 브라우저 저장 공간을 확인해 주세요.';
@@ -428,16 +449,8 @@
   function downloadCSV() {
     const record = state;
     if (!record || record.phase !== 'done' || record.responses.length !== 2) return false;
-    const header = ['참여자 번호', '과업', '과업 완료 여부', 'SEQ 점수(1=매우 어려웠다, 7=매우 쉬웠다)', '참여 시작 시각(KST)', '과업 종료 시각(KST)', '설문 제출 시각(KST)', '녹음 원산 두께(mm)', '목표 원산 두께(mm)', '배치 위치', '운지 포지션'];
-    const rows = record.responses.map(r => [record.participant, 'T' + r.task, r.outcome === 'incomplete' ? '미완료' : '완료', r.score, koreanTime(record.startedAt), koreanTime(r.completedAt), koreanTime(r.answeredAt), r.sourceMm, r.targetMm, r.location, r.position]);
-    if (record.targetProtocol === 'endpoints-v2') {
-      header.push('과업 두께 배정 방식');
-      rows.forEach(row => row.push(record.targetProtocol));
-    }
-    const csv = '\uFEFF' + [header, ...rows].map(row =>
-      row.map(value => '"' + String(value ?? '').replace(/"/g, '""') + '"').join(',')
-    ).join('\r\n') + '\r\n';
     try {
+      const csv = window.StudyGraphs.toCSV(record, koreanTime);
       const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8;'}));
       const anchor = document.createElement('a');
       anchor.href = url;
@@ -454,11 +467,12 @@
     }
   }
 
-  function init({onChange = () => {}} = {}) {
+  function init({onChange = () => {}, getPreparedPredictions = () => []} = {}) {
     if (host) return snapshot();
     host = document.getElementById('study-controls');
     if (!host) throw new Error('연구 진행 영역을 찾을 수 없습니다.');
     changed = onChange;
+    preparedPredictions = getPreparedPredictions;
     [storage, storageScope] = chooseStorage();
     state = fresh();
     installMarkup();
@@ -491,5 +505,5 @@
     if (ui) render();
   }
 
-  window.StudySession = {init, setReady, openParticipant, downloadCSV};
+  window.StudySession = {init, setReady, openParticipant, downloadCSV, savePrediction};
 })();

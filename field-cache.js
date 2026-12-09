@@ -34,7 +34,7 @@
     },
     save(state, settings, baseline) {
       return run('readwrite', store => store.put({participant:state.participant,sessionId:state.sessionId,
-        saved:Date.now(), settings, samples:baseline.samples, digest:baseline.digest, takeDigests:baseline.takeDigests, representativeIndex:baseline.representativeIndex}));
+        saved:Date.now(), settings, baselineId:baseline.baselineId, samples:baseline.samples, digest:baseline.digest, takeDigests:baseline.takeDigests, representativeIndex:baseline.representativeIndex}));
     },
     remove(participant, sessionId) {
       return run('readwrite', store => {

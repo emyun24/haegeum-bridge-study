@@ -66,7 +66,7 @@
     const hint = ready ? '청취를 마치면 과업 완료를 눌러 주세요.' : !baseline ? '먼저 현재 두께 기준음을 만들어 주세요.' :
       !compatible ? '첫 과업에서 사용한 다섯 녹음과 조건으로 기준음을 다시 만들어 주세요.' :
       second ? '두 목표 두께의 예측음을 각각 재생해 주세요.' : targets[0]+' mm 예측음을 재생해 주세요.';
-    StudySession.setReady(ready,hint,{...config,target:targets[second ? 1 : 0],sourceDigest:baseline?.digest,attempted});
+    StudySession.setReady(ready && !job,hint,{...config,target:targets[second ? 1 : 0],sourceDigest:baseline?.digest,attempted:attempted && !job});
     for (const item of results.values()) item.research.hidden=!!study.participant && study.phase!=='done';
     toggleControls();
   }
@@ -153,6 +153,10 @@
     return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
   }
   function installBaseline(record,fromCache=false) {
+    // The same baseline must keep its identity across a reload. Older cache
+    // entries have no ID, but there can only be one such entry per session.
+    record.baselineId ??= fromCache ? 'restored-baseline' :
+      (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + '-' + Math.random().toString(36).slice(2));
     baseline=record; restored=fromCache; byId('take-progress').textContent='5 / 5회'; baselineUrl=FieldRecordings.samplesToUrl(record.samples);
     byId('takes').hidden=byId('build').hidden=fromCache;
     const takeNumber=record.representativeIndex+1;
@@ -199,7 +203,7 @@
   });
   byId('slider').addEventListener('input',e=>{byId('target').value=e.target.value;});
   byId('target').addEventListener('input',e=>{if(allowed(e.target.valueAsNumber))byId('slider').value=e.target.value;});
-  function addResult(mm, predicted) {
+  function addResult(mm, predicted, generatedAt) {
     const c=config, refBase=baseline;
     const title=mm+' mm 예측음', url=FieldRecordings.samplesToUrl(predicted.samples);
     const root=make('article',null,'result');root.dataset.mm=mm;
@@ -211,7 +215,7 @@
     const file=make('input'); file.type='file'; file.accept='audio/*,.wav,.m4a,.mp3,.aac,.ogg,.webm,.flac';file.setAttribute('aria-label',mm+' mm 실제 목표 녹음');
     const feedback=make('p',null,'status'),actualPlayer=make('div'); feedback.setAttribute('role','status');
     research.append(make('summary','연구자용 · 실제 목표 녹음과 비교'),explanation,file,feedback,actualPlayer);
-    const item={report:predicted.report,url,actual:null,graph,research,root};
+    const item={report:predicted.report,generatedAt,url,actual:null,graph,research,root};
     results.set(mm,item);
     const draw=()=>HaegeumCharts.render(graph,item,item.actual);
     details.append(summary,graph,research);
@@ -243,7 +247,7 @@
     revealStage(byId('listening-panel'),byId('listen-heading'));
   }
   byId('generate-form').addEventListener('submit',async e=>{
-    e.preventDefault();if(!baseline || job)return;
+    e.preventDefault();if(!baseline || job || study?.phase==='survey')return;
     const mm=byId('target').valueAsNumber, token=epoch;
     if(!allowed(mm))return;
     if(results.has(mm)){
@@ -254,18 +258,29 @@
     }
     attempted=true; job=true;updateStudy();setStatus('status',mm+' mm 예측음을 만들고 있습니다…');
     try{
+      const sessionAtStart = study?.sessionId, taskAtStart = study?.task, phaseAtStart = study?.phase;
       const r=await compute('predict',{samples:baseline.samples,options:{...config,target:mm,instrument:'pooled'}});
       if(token!==epoch)return;
-      addResult(mm,r); setStatus('status',mm+' mm 예측음을 생성했습니다.');
+      if (sessionAtStart && (study.sessionId !== sessionAtStart || study.task !== taskAtStart || study.phase !== phaseAtStart)) return;
+      const generatedAt = new Date().toISOString();
+      if (study?.participant && study.phase === 'task') {
+        const entry = StudyGraphs.capture(r.report, baseline.baselineId, study.task, generatedAt);
+        const saved = await StudySession.savePrediction(study.sessionId, entry);
+        if (token !== epoch) return;
+        if (!saved) throw Error('그래프를 저장하지 못했습니다. 참여자 번호와 현재 과업을 확인한 뒤 예측음을 다시 만들어 주세요.');
+      }
+      addResult(mm,r,generatedAt); setStatus('status',mm+' mm 예측음을 생성했습니다.');
       showComparison();
     }catch(err){if(token===epoch)setStatus('status',err.message,true);}
     finally{if(token===epoch){job=false;updateStudy();}}
   });
   byId('participant').addEventListener('click',()=>StudySession.openParticipant());
-  StudySession.init({onChange(next,reset) {
+  StudySession.init({getPreparedPredictions() {
+    return Array.from(results.values(), item => StudyGraphs.capture(item.report, baseline.baselineId, 1, item.generatedAt));
+  }, onChange(next,reset,adoptPrepared) {
     const old=study; study=next;
     const switchSession=old?.sessionId!==next.sessionId;
-    const adopt = old && !old.participant && next.participant && next.task===1 && next.rev===0 && config && !reset;
+    const adopt = adoptPrepared && config;
     if(reset || (old && switchSession && !adopt)) clearAll();
     if(adopt && baseline) FieldCache.save(next,config,baseline).catch(()=>setStatus('base-status','기준음을 임시 저장할 수 없습니다. 이 탭에서 실험을 계속해 주세요.'));
     if(!old || switchSession || old.task!==next.task){heard.clear();attempted=false;}
