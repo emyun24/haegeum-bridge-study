@@ -31,41 +31,17 @@
     const header = [
       '참여자 번호', '과업', '과업 완료 여부', 'SEQ 점수(1=매우 어려웠다, 7=매우 쉬웠다)',
       '참여 시작 시각(KST)', '과업 종료 시각(KST)', '설문 제출 시각(KST)',
-      '녹음 원산 두께(mm)', '목표 원산 두께(mm)', '배치 위치', '운지 포지션', '과업 두께 배정 방식',
-      '행 유형', '예측 번호', '생성 시각(KST)', '현', '음', '주파수(Hz)',
-      '기준음 상대 세기(dB)', '예측음 상대 세기(dB)', '적용 보정량(dB)', '보정 강도', '보정 한도(dB)'
+      '녹음 원산 두께(mm)', '목표 원산 두께(mm)', '배치 위치', '운지 포지션', '과업 두께 배정 방식'
     ];
-    const lines = [];
-    function appendRow(values) {
-      // Empty trailing graph fields are retained on the two SEQ summary rows.
-      const fields = header.map((_, index) => '"' + String(values[index] ?? '').replace(/"/g, '""') + '"');
-      lines.push(fields.join(','));
-    }
-    appendRow(header);
     const startedAt = formatTime(record.startedAt);
-    for (const answer of record.responses) {
-      appendRow([
-        record.participant, 'T' + answer.task, answer.outcome === 'incomplete' ? '미완료' : '완료',
-        answer.score, startedAt, formatTime(answer.completedAt), formatTime(answer.answeredAt),
-        answer.sourceMm, answer.targetMm, answer.location, answer.position, record.targetProtocol, 'SEQ'
-      ]);
-    }
-    const pitch = {Ed: 'E♭', Ad: 'A♭'};
-    for (const [index, graph] of (record.predictions ?? []).entries()) {
-      const context = [
-        record.participant, 'T' + graph.task, '', '', startedAt, '', '',
-        graph.sourceMm, graph.targetMm, graph.location, pitch[graph.position], record.targetProtocol,
-        '그래프', index + 1, formatTime(graph.generatedAt)
-      ];
-      for (const note of graph.notes) {
-        graph.frequencies.forEach((hz, band) => {
-          appendRow([
-            ...context, note.string, note.label, hz, note.inputDb[band], note.outputDb[band],
-            note.gainDb[band], graph.strength, graph.gainLimitDb
-          ]);
-        });
-      }
-    }
+    const rows = record.responses.map(answer => [
+      record.participant, 'T' + answer.task, answer.outcome === 'incomplete' ? '미완료' : '완료',
+      answer.score, startedAt, formatTime(answer.completedAt), formatTime(answer.answeredAt),
+      answer.sourceMm, answer.targetMm, answer.location, answer.position, record.targetProtocol
+    ]);
+    const lines = [header, ...rows].map(row =>
+      row.map(value => '"' + String(value ?? '').replace(/"/g, '""') + '"').join(',')
+    );
     return '\uFEFF' + lines.join('\r\n') + '\r\n';
   }
 

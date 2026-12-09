@@ -203,10 +203,10 @@
   });
   byId('slider').addEventListener('input',e=>{byId('target').value=e.target.value;});
   byId('target').addEventListener('input',e=>{if(allowed(e.target.valueAsNumber))byId('slider').value=e.target.value;});
-  function addResult(mm, predicted, generatedAt) {
+  function addResult(mm, predicted, generatedAt, order) {
     const c=config, refBase=baseline;
     const title=mm+' mm 예측음', url=FieldRecordings.samplesToUrl(predicted.samples);
-    const root=make('article',null,'result');root.dataset.mm=mm;
+    const root=make('article',null,'result');root.dataset.mm=mm;root.dataset.order=order;
     const audio=player(url,title);
     audio.addEventListener('playing',()=>{if(study?.participant && study.phase==='task'){heard.add(mm);updateStudy();}});
     const details=make('details'), graph=make('div'), summary=make('summary','소리 변화 그래프 보기');
@@ -240,11 +240,16 @@
         feedback.textContent='실제 목표 녹음을 그래프에 추가했습니다.';
       }catch(e){if(turn===attempt && results.get(mm)===item)feedback.textContent=e.message;}
     });
-    root.append(make('h3',title),make('p',c.current+' → '+mm+' mm · 위치 '+c.location+' · '+pitch(c.position)+' 포지션','result-meta'),audio,details);
-    byId('results').prepend(root);
+    const heading=make('h3',order+'. '+title);
+    heading.tabIndex=-1;
+    root.append(heading,make('p',c.current+' → '+mm+' mm · 위치 '+c.location+' · '+pitch(c.position)+' 포지션','result-meta'),audio,details);
+    const list=byId('results');
+    const later=Array.from(list.children).find(card=>Number(card.dataset.order)>order);
+    list.insertBefore(root,later || null);
+    return root;
   }
-  function showComparison() {
-    revealStage(byId('listening-panel'),byId('listen-heading'));
+  function showComparison(card) {
+    revealStage(card,card.querySelector('h3'));
   }
   byId('generate-form').addEventListener('submit',async e=>{
     e.preventDefault();if(!baseline || job || study?.phase==='survey')return;
@@ -252,9 +257,8 @@
     if(!allowed(mm))return;
     if(results.has(mm)){
       const root=results.get(mm).root;
-      if (root!==byId('results').firstElementChild) byId('results').prepend(root);
-      setStatus('status',mm+' mm 예측음을 기준음 아래에 표시했습니다.');
-      showComparison();return;
+      setStatus('status',mm+' mm 예측음으로 이동했습니다.');
+      showComparison(root);return;
     }
     attempted=true; job=true;updateStudy();setStatus('status',mm+' mm 예측음을 만들고 있습니다…');
     try{
@@ -263,14 +267,15 @@
       if(token!==epoch)return;
       if (sessionAtStart && (study.sessionId !== sessionAtStart || study.task !== taskAtStart || study.phase !== phaseAtStart)) return;
       const generatedAt = new Date().toISOString();
+      let order = Math.max(0,...Array.from(results.values(), item=>Number(item.root.dataset.order))) + 1;
       if (study?.participant && study.phase === 'task') {
         const entry = StudyGraphs.capture(r.report, baseline.baselineId, study.task, generatedAt);
-        const saved = await StudySession.savePrediction(study.sessionId, entry);
+        order = await StudySession.savePrediction(study.sessionId, entry);
         if (token !== epoch) return;
-        if (!saved) throw Error('그래프를 저장하지 못했습니다. 참여자 번호와 현재 과업을 확인한 뒤 예측음을 다시 만들어 주세요.');
+        if (!order) throw Error('그래프를 저장하지 못했습니다. 참여자 번호와 현재 과업을 확인한 뒤 예측음을 다시 만들어 주세요.');
       }
-      addResult(mm,r,generatedAt); setStatus('status',mm+' mm 예측음을 생성했습니다.');
-      showComparison();
+      const card=addResult(mm,r,generatedAt,order); setStatus('status',mm+' mm 예측음을 생성했습니다.');
+      showComparison(card);
     }catch(err){if(token===epoch)setStatus('status',err.message,true);}
     finally{if(token===epoch){job=false;updateStudy();}}
   });

@@ -155,12 +155,14 @@
   async function savePrediction(sessionId, prediction) {
     if (!state.participant || state.sessionId !== sessionId || state.phase !== 'task' ||
         state.task !== prediction.task) return false;
-    if (state.predictions.some(p => p.baselineId === prediction.baselineId &&
-        p.targetMm === prediction.targetMm)) return true;
-    return update(saved => {
+    const existing = state.predictions.findIndex(p => p.baselineId === prediction.baselineId &&
+        p.targetMm === prediction.targetMm);
+    if (existing >= 0) return existing + 1;
+    const ok = await update(saved => {
       saved.predictions.push(prediction);
       return saved;
     });
+    return ok ? state.predictions.length : 0;
   }
 
   const style = `
@@ -207,7 +209,8 @@
       <p id="study-hint" class="study-hint"></p>
       <div class="study-actions"><button id="study-finish" type="button" class="study-button"></button>
       <button id="study-stop" type="button" class="study-button" hidden>미완료로 과업 종료</button>
-      <button id="study-download" type="button" class="study-button" hidden>CSV 다시 다운로드</button></div>
+      <button id="study-download" type="button" class="study-button" hidden>그래프 엑셀 다시 다운로드</button>
+      <button id="study-csv" type="button" class="study-button" hidden>과업별 SEQ 요약 CSV 다운로드</button></div>
       <p id="study-notice" class="study-note" role="status"></p>
       <p id="study-issue" class="study-error" role="alert"></p>
       <dialog class="study-dialog" id="study-id-dialog" aria-labelledby="study-id-title">
@@ -242,7 +245,7 @@
     document.head.append(sheet);
     const byId = id => host.querySelector('#study-' + id);
     ui = {
-      issue: byId('issue'), hint: byId('hint'), notice: byId('notice'), finish: byId('finish'), download: byId('download'),
+      issue: byId('issue'), hint: byId('hint'), notice: byId('notice'), finish: byId('finish'), download: byId('download'), csv: byId('csv'),
       stop: byId('stop'), stopDialog: byId('stop-dialog'),
       identity: byId('id-dialog'), idForm: byId('id-form'), idInput: byId('id-input'), idError: byId('id-error'), idSummary: byId('id-summary'),
       apply: byId('id-apply'), reset: byId('reset'),
@@ -259,7 +262,8 @@
       ui.stopDialog.close();
       finishTask('incomplete');
     });
-    ui.download.addEventListener('click', downloadCSV);
+    ui.download.addEventListener('click', () => downloadResults('xlsx'));
+    ui.csv.addEventListener('click', downloadCSV);
     ui.idInput.addEventListener('input', describeParticipant);
     ui.reset.addEventListener('click', resetParticipant);
     ui.idForm.addEventListener('submit', assign);
@@ -268,7 +272,7 @@
 
   function render() {
     const done = state.phase === 'done';
-    ui.download.hidden = !done;
+    ui.csv.hidden = ui.download.hidden = !done;
     ui.finish.hidden = done;
     ui.finish.textContent = state.phase === 'survey' ? `T${state.task} 설문 계속하기` : `T${state.task} 과업 완료`;
     ui.stop.hidden = !(state.participant && state.phase === 'task' && !ready && conditions.attempted === true);
@@ -277,7 +281,7 @@
       '과업을 종료했습니다. 난이도 설문에 응답해 주세요.' : !state.participant ?
       '오른쪽 상단에서 참여자 번호를 설정해 주세요.' : reason;
     ui.notice.textContent = storageScope === 'memory' ?
-      '이 브라우저는 응답을 임시 보관합니다. CSV를 받을 때까지 창을 유지해 주세요.' :
+      '이 브라우저는 응답을 임시 보관합니다. 결과 파일을 받을 때까지 창을 유지해 주세요.' :
       storageScope === 'sessionStorage' ? '이 브라우저는 현재 탭에서만 응답을 보관합니다.' : '';
   }
 
@@ -408,7 +412,7 @@
       ui.survey.dataset.token = token;
     }
     ui.surveyTitle.textContent = `T${state.task} 과업 난이도`;
-    ui.surveyButton.textContent = state.task === 1 ? '응답 저장 · 다음 과업' : '완료 · CSV 다운로드';
+    ui.surveyButton.textContent = state.task === 1 ? '응답 저장 · 다음 과업' : '완료 · 그래프 엑셀 다운로드';
     ui.surveyError.textContent = '';
     if (!ui.survey.open) ui.survey.showModal();
   }
@@ -437,7 +441,7 @@
     reason = '';
     conditions = {};
     ui.survey.close();
-    if (state.phase === 'done') downloadCSV();
+    if (state.phase === 'done') downloadResults('xlsx');
     refresh();
     if (state.phase === 'done') ui.download.focus();
   }
@@ -447,14 +451,21 @@
   }
 
   function downloadCSV() {
+    return downloadResults('csv');
+  }
+
+  function downloadResults(format) {
     const record = state;
     if (!record || record.phase !== 'done' || record.responses.length !== 2) return false;
+    const workbook = format === 'xlsx';
     try {
-      const csv = window.StudyGraphs.toCSV(record, koreanTime);
-      const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8;'}));
+      const data = workbook ? window.StudyWorkbook.build(record, koreanTime) : window.StudyGraphs.toCSV(record, koreanTime);
+      const type = workbook ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv;charset=utf-8;';
+      const url = URL.createObjectURL(new Blob([data], {type}));
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `해금_SEQ_${record.participant}_${koreanTime(record.responses[1].answeredAt).slice(0, 10)}.csv`;
+      const name = workbook ? '해금_청취결과' : '해금_SEQ';
+      anchor.download = `${name}_${record.participant}_${koreanTime(record.responses[1].answeredAt).slice(0, 10)}.${format}`;
       document.body.append(anchor);
       anchor.click();
       anchor.remove();
@@ -462,7 +473,7 @@
       ui.issue.textContent = '';
       return true;
     } catch {
-      showIssue('응답은 저장되었습니다. CSV 다시 다운로드를 눌러 주세요.');
+      showIssue('응답은 저장되었습니다. ' + (workbook ? '그래프 엑셀 다시 다운로드' : '과업별 SEQ 요약 CSV 다운로드') + '를 눌러 주세요.');
       return false;
     }
   }
